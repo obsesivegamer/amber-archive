@@ -101,6 +101,33 @@ def test_timeout_does_not_write_a_stamp(tmp_path: Path):
     assert not Path(env["AMBER_TODAY_STAMP"]).exists()
 
 
+def test_timeout_kills_a_descendant_and_releases_the_lock(tmp_path: Path):
+    pidfile = tmp_path / "grandchild.pid"
+    tree = tmp_path / "tree.sh"
+    tree.write_text(
+        "#!/bin/sh\n"
+        "sh -c 'trap \"\" TERM; echo $$ > "
+        f"{pidfile}"
+        "; exec sleep 60' &\n"
+        "wait\n",
+        encoding="utf-8",
+    )
+    tree.chmod(0o755)
+    env = _env(tmp_path, TODAY_BUILD_TIMEOUT="1")
+    env_file = Path(env["AMBER_TODAY_ENV"])
+    original = env_file.read_text(encoding="utf-8")
+    env_file.write_text(original + f"TODAY_BUILD_CMD={tree}\n", encoding="utf-8")
+    result = _run(env)
+    assert result.returncode == 124, result.stderr
+    assert pidfile.is_file()
+    grandchild = int(pidfile.read_text(encoding="utf-8").strip())
+    assert subprocess.run(["kill", "-0", str(grandchild)], check=False).returncode != 0
+    env_file.write_text(original + "TODAY_BUILD_CMD=true\n", encoding="utf-8")
+    again = _run(env)
+    assert again.returncode == 0, again.stderr
+    assert Path(env["AMBER_TODAY_STAMP"]).is_file()
+
+
 def test_failure_does_not_write_a_stamp(tmp_path: Path):
     env = _env(tmp_path)
     env_file = Path(env["AMBER_TODAY_ENV"])

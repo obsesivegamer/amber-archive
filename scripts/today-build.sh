@@ -68,6 +68,7 @@ BUILDER="${TODAY_BUILDER:-today-build}"
 [[ "$(stat -c %a "$TOKEN_FILE")" == "600" ]] || die "oauth token file must be mode 0600"
 command -v flock >/dev/null 2>&1 || die "flock is not on PATH"
 command -v timeout >/dev/null 2>&1 || die "timeout is not on PATH"
+command -v setsid >/dev/null 2>&1 || die "setsid is not on PATH"
 case "$TODAY_BUILD_CMD" in
   pnpm|pnpm\ *) command -v pnpm >/dev/null 2>&1 || die "pnpm is not on PATH" ;;
 esac
@@ -80,20 +81,41 @@ unset token
 mkdir -p "$(dirname "$LOCK")" "$(dirname "$STAMP")"
 old_umask="$(umask)"
 umask 077
-exec 9>"$LOCK"
+: >>"$LOCK"
+chmod 0600 "$LOCK"
 umask "$old_umask"
-if ! flock -n 9; then
-  log "today build already running"
-  exit 75
+
+# The build is its own session. On timeout the supervisor kills that session,
+# including a child that ignores TERM. flock --close keeps the lock here, so
+# a leftover process cannot hold it.
+supervise=$(cat <<'EOF'
+setsid bash --noprofile --norc -c "$1" &
+leader=$!
+trap 'kill -TERM -"$leader" 2>/dev/null || true; kill -KILL -"$leader" 2>/dev/null || true; exit 143' TERM INT
+wait "$leader"
+status=$?
+if kill -0 -"$leader" 2>/dev/null; then
+  kill -TERM -"$leader" 2>/dev/null || true
+  sleep 1
+  kill -KILL -"$leader" 2>/dev/null || true
 fi
+exit "$status"
+EOF
+)
 
 log "today build starting in $AI_NEWTAB_DIR"
 cd "$AI_NEWTAB_DIR"
 set +e
-timeout --foreground "$TODAY_BUILD_TIMEOUT" env -u ANTHROPIC_API_KEY \
-  bash --noprofile --norc -c "$TODAY_BUILD_CMD"
+flock -n -E 75 -o "$LOCK" \
+  timeout -k 5 "$TODAY_BUILD_TIMEOUT" \
+  env -u ANTHROPIC_API_KEY \
+  bash --noprofile --norc -c "$supervise" _ "$TODAY_BUILD_CMD"
 code=$?
 set -e
+if [[ "$code" -eq 75 ]]; then
+  log "today build already running"
+  exit 75
+fi
 if [[ "$code" -ne 0 ]]; then
   log "today build failed ($code)"
   exit "$code"

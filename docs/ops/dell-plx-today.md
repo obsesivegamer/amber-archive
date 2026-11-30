@@ -8,7 +8,7 @@ The unit is a user service for `jerem` on WSL Ubuntu. It runs at 05:30 America/N
 
 The Claude subscription token is a separate file, `~/.config/amber/claude-code.oauth`, mode `0600`, one line, not in git. The script exports it as `CLAUDE_CODE_OAUTH_TOKEN`. It unsets `ANTHROPIC_API_KEY` and runs the build under `env -u ANTHROPIC_API_KEY`, so a key in the environment or the env file cannot be used. Do not put either secret in the unit or the env file.
 
-A second run while one holds the lock exits 75 and does not write a stamp. A non-zero build, including the timeout (default 1200 seconds), leaves the previous stamp in place. Success writes `~/.local/share/amber/web-state/today.last-success` as one line: UTC timestamp, a space, then `today-build`.
+A second run while one holds the lock exits 75 and does not write a stamp. The lock stays in the parent `flock` process. The build does not inherit it. A non-zero build, including the timeout (default 1200 seconds), leaves the previous stamp in place. The timeout puts the build in its own session and signals that session, so `pnpm`, node, and the Claude CLI stop with the shell. A process that ignores the first signal is killed. Success writes `~/.local/share/amber/web-state/today.last-success` as one line: UTC timestamp, a space, then `today-build`.
 
 ## Install, after approval
 
