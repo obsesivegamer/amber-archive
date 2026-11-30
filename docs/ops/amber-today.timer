@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Amber Today rebuild
+
+[Timer]
+OnCalendar=*-*-* 05:30:00 America/New_York
+Persistent=true
+RandomizedDelaySec=120
+Unit=amber-today.service
+
+[Install]
+WantedBy=timers.target
