@@ -132,3 +132,114 @@ if ((age > MAX_AGE)); then
   die "newest backup is ${age}s old"
 fi
 log "backup stamp is ${age}s old"
+
+# Today rebuild. Skipped until amber-today.timer is enabled, so a host
+# that has not been approved for the timer still passes this script.
+TODAY_STAMP="${AMBER_TODAY_STAMP:-${AMBER_APP_STATE:-${HOME}/.local/share/amber/web-state}/today.last-success}"
+HOMEPAGE="${AMBER_HOMEPAGE_JSON:-${AMBER_APP_STATE:-${HOME}/.local/share/amber/web-state}/homepage.json}"
+TODAY_MAX_AGE="${AMBER_TODAY_MAX_AGE:-93600}"
+[[ "$TODAY_MAX_AGE" =~ ^[0-9]+$ ]] || die "AMBER_TODAY_MAX_AGE must be a number"
+
+epoch_of() {
+  python3 -c '
+import sys
+from datetime import datetime, timezone
+text = sys.argv[1].strip()
+if not text:
+    raise SystemExit(2)
+if text.isdigit():
+    print(text)
+    raise SystemExit(0)
+try:
+    parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+except ValueError:
+    raise SystemExit(2)
+if parsed.tzinfo is None:
+    parsed = parsed.replace(tzinfo=timezone.utc)
+print(int(parsed.timestamp()))
+' "$1"
+}
+
+homepage_epoch() {
+  python3 -c '
+import json, sys
+from datetime import datetime, timezone
+from pathlib import Path
+try:
+    doc = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+except (OSError, UnicodeError, ValueError):
+    raise SystemExit(3)
+if not isinstance(doc, dict):
+    raise SystemExit(2)
+text = doc.get("timestamp")
+if not isinstance(text, str) or not text.strip():
+    raise SystemExit(2)
+try:
+    parsed = datetime.fromisoformat(text.strip().replace("Z", "+00:00"))
+except ValueError:
+    raise SystemExit(2)
+if parsed.tzinfo is None:
+    parsed = parsed.replace(tzinfo=timezone.utc)
+print(int(parsed.timestamp()))
+' "$1"
+}
+
+fresh_enough() {
+  local label="$1" stamp_epoch="$2" now age
+  now="$(date -u +%s)"
+  age=$((now - stamp_epoch))
+  if ((age < 0)); then
+    age=0
+  fi
+  if ((age > TODAY_MAX_AGE)); then
+    die "newest ${label} is ${age}s old"
+  fi
+  log "${label} is ${age}s old"
+}
+
+today_enabled=0
+if [[ -n "${AMBER_TODAY_ENABLED+x}" ]]; then
+  case "$AMBER_TODAY_ENABLED" in
+    1) today_enabled=1 ;;
+    0) today_enabled=0 ;;
+    *) die "AMBER_TODAY_ENABLED must be 0 or 1" ;;
+  esac
+elif command -v systemctl >/dev/null 2>&1; then
+  set +e
+  systemctl --user is-enabled amber-today.timer >/dev/null 2>&1
+  today_code=$?
+  set -e
+  if [[ "$today_code" -eq 0 ]]; then
+    today_enabled=1
+  elif [[ "$today_code" -eq 1 || "$today_code" -eq 4 ]]; then
+    today_enabled=0
+  else
+    die "could not tell whether amber-today.timer is enabled"
+  fi
+fi
+if [[ "$today_enabled" -eq 0 ]]; then
+  log "amber-today disabled"
+else
+  if [[ ! -f "$TODAY_STAMP" ]]; then
+    die "no today stamp at $TODAY_STAMP"
+  fi
+  stamp_line="$(head -n 1 "$TODAY_STAMP" | tr -d '\r')"
+  stamp_time="${stamp_line%% *}"
+  [[ -n "$stamp_time" ]] || die "today stamp is empty"
+  set +e
+  stamp_epoch="$(epoch_of "$stamp_time")"
+  code=$?
+  set -e
+  [[ "$code" -eq 0 && -n "$stamp_epoch" ]] || die "today stamp is not a timestamp"
+  fresh_enough "today stamp" "$stamp_epoch"
+
+  if [[ ! -f "$HOMEPAGE" ]]; then
+    die "no homepage at $HOMEPAGE"
+  fi
+  set +e
+  stamp_epoch="$(homepage_epoch "$HOMEPAGE")"
+  code=$?
+  set -e
+  [[ "$code" -eq 0 && -n "$stamp_epoch" ]] || die "homepage timestamp is not readable"
+  fresh_enough "homepage" "$stamp_epoch"
+fi

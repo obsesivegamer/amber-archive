@@ -30,7 +30,7 @@ The script creates `YYYY-MM-DD` on boxj with `mkdir -p` before the first rsync, 
 
 ## Health
 
-`scripts/health-amber.sh` curls reader `8081`, ingest `8082`, import `8083`, and amber-web `8084`. The reader password is passed with curl `-K` from a mode `0600` temp file (`user = "amber:…"`), not on the curl command line. It then runs `tailscale serve status --json`. Before this check is enabled, confirm user `jerem` can run that command without root. A failed command includes tailscale's own error text. Unparseable output, or any `AllowFunnel` value of true, is a failure. Empty config, `null`, or no `AllowFunnel` is off. It also fails when `~/.local/share/amber/backup-last-success` is missing or older than 26 hours.
+`scripts/health-amber.sh` curls reader `8081`, ingest `8082`, import `8083`, and amber-web `8084`. The reader password is passed with curl `-K` from a mode `0600` temp file (`user = "amber:…"`), not on the curl command line. It then runs `tailscale serve status --json`. Before this check is enabled, confirm user `jerem` can run that command without root. A failed command includes tailscale's own error text. Unparseable output, or any `AllowFunnel` value of true, is a failure. Empty config, `null`, or no `AllowFunnel` is off. It also fails when `~/.local/share/amber/backup-last-success` is missing or older than 26 hours. While `amber-today.timer` is disabled it logs `amber-today disabled` and does not look at the Today stamp. Once that timer is enabled, a missing or older-than-26-hours Today stamp or `homepage.json` timestamp fails the same way. See `docs/ops/dell-plx-today.md`.
 
 ## Restore drill
 

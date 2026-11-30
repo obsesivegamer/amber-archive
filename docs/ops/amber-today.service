@@ -1,0 +1,16 @@
+[Unit]
+Description=Rebuild the Amber Today page
+# Shipped disabled. amber-today.timer starts this. Do not enable either
+# unit until the owner has approved the Dell install in
+# docs/ops/dell-plx-today.md.
+
+[Service]
+Type=oneshot
+# Deploy checkout, same tree as amber-web.service and amber-backup.service.
+WorkingDirectory=%h/apps/amber-web
+Environment=AMBER_APP_STATE=%h/.local/share/amber/web-state
+Environment=AMBER_TODAY_ENV=%h/.config/amber/today.env
+# Optional here: a missing file is ignored so the unit can be verified
+# before the file exists. today-build.sh still refuses to run without it.
+EnvironmentFile=-%h/.config/amber/today.env
+ExecStart=%h/apps/amber-web/scripts/today-build.sh
