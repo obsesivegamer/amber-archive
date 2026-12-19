@@ -322,22 +322,23 @@ _LOOPBACK_BIND_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 def _require_unauthenticated_loopback() -> None:
     """Refuse AMBER_READER_AUTH=off unless every configured bind host is loopback."""
-    hosts = (
-        os.environ.get("AMBER_HOST", ""),
-        HOST,
-        _bound_listen_host(),
-    )
+    hosts = [HOST, _bound_listen_host()]
+    if "AMBER_HOST" in os.environ:
+        hosts.append(os.environ.get("AMBER_HOST", ""))
     for host in hosts:
-        cleaned = host.strip()
-        if cleaned and cleaned.lower() not in _LOOPBACK_BIND_HOSTS:
+        cleaned = (host or "").strip()
+        if cleaned.lower() not in _LOOPBACK_BIND_HOSTS:
+            shown = cleaned or "(empty)"
             raise RuntimeError(
                 "AMBER_READER_AUTH=off refuses to serve unauthenticated on "
-                f"{cleaned}. Bind 127.0.0.1, localhost, or ::1."
+                f"{shown}. Bind 127.0.0.1, localhost, or ::1."
             )
 
 
 def _safe_next(raw: str | None, default: str = "/saved") -> str:
     nxt = raw or default
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in nxt):
+        return default
     if not nxt.startswith("/") or nxt.startswith("//") or "\\" in nxt:
         return default
     return nxt

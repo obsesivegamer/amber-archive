@@ -101,6 +101,17 @@ def test_auth_off_refuses_a_non_loopback_host(ingest_auth_env, monkeypatch):
             pass
 
 
+def test_auth_off_refuses_an_empty_bind_host(tmp_data, monkeypatch):
+    from app.main import app
+
+    monkeypatch.setenv("AMBER_READER_AUTH", "off")
+    monkeypatch.setenv("AMBER_HOST", "")
+    monkeypatch.setattr("app.main.HOST", "")
+    with pytest.raises(RuntimeError, match="empty"):
+        with TestClient(app):
+            pass
+
+
 def test_auth_off_ignores_other_disable_spellings(ingest_auth_env, monkeypatch):
     from app.main import app
 
@@ -141,6 +152,10 @@ def _assert_open_reader(client: TestClient) -> None:
     )
     assert evil_get.status_code == 303
     assert evil_get.headers["location"] == "/"
+    for sneaky in ("/\t/evil.example", "/\n/evil.example", "/\r/evil.example"):
+        bounced = client.get("/login", params={"next": sneaky}, follow_redirects=False)
+        assert bounced.status_code == 303
+        assert bounced.headers["location"] == "/"
     login_post = client.post(
         "/login",
         data={"password": "unused", "next": "/saved"},
@@ -155,6 +170,13 @@ def _assert_open_reader(client: TestClient) -> None:
     )
     assert evil_post.status_code == 303
     assert evil_post.headers["location"] == "/"
+    tab_post = client.post(
+        "/login",
+        data={"password": "unused", "next": "/\t/evil.example"},
+        follow_redirects=False,
+    )
+    assert tab_post.status_code == 303
+    assert tab_post.headers["location"] == "/"
 
 
 def test_auth_off_on_loopback_without_password_starts_open(ingest_auth_env, monkeypatch):
