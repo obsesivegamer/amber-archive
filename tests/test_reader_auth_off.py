@@ -112,6 +112,38 @@ def test_auth_off_refuses_an_empty_bind_host(tmp_data, monkeypatch):
             pass
 
 
+def test_auth_off_refuses_a_whitespace_bind_host(tmp_data, monkeypatch):
+    from app.main import app
+
+    monkeypatch.setenv("AMBER_READER_AUTH", "off")
+    monkeypatch.setenv("AMBER_HOST", "   ")
+    monkeypatch.setattr("app.main.HOST", "   ")
+    with pytest.raises(RuntimeError, match="empty"):
+        with TestClient(app):
+            pass
+
+
+@pytest.mark.parametrize("argv", [["uvicorn", "--host", ""], ["uvicorn", "--host="]])
+def test_auth_off_refuses_an_explicit_empty_cli_host(tmp_data, monkeypatch, argv):
+    from app.main import app
+
+    monkeypatch.setenv("AMBER_READER_AUTH", "off")
+    monkeypatch.setattr("app.main.sys.argv", argv)
+    with pytest.raises(RuntimeError, match="empty"):
+        with TestClient(app):
+            pass
+
+
+def test_auth_off_refuses_an_empty_uvicorn_host(tmp_data, monkeypatch):
+    from app.main import app
+
+    monkeypatch.setenv("AMBER_READER_AUTH", "off")
+    monkeypatch.setenv("UVICORN_HOST", "")
+    with pytest.raises(RuntimeError, match="empty"):
+        with TestClient(app):
+            pass
+
+
 def test_auth_off_ignores_other_disable_spellings(ingest_auth_env, monkeypatch):
     from app.main import app
 

@@ -167,14 +167,12 @@ async def lifespan(app: FastAPI):
         auth.required_password()
     if db.readonly_library():
         db.require_ingest_settings()
-        if auth.auth_disabled():
-            _require_unauthenticated_loopback()
-        else:
+        if not auth.auth_disabled():
             auth.required_password()
         listen = _bound_listen_host()
-        if listen not in {"127.0.0.1", "localhost", "::1"}:
+        if listen.lower() not in _LOOPBACK_BIND_HOSTS:
             raise RuntimeError(
-                f"ingest mode listens on 127.0.0.1 (refusing {listen}). "
+                f"ingest mode listens on 127.0.0.1 (refusing {listen or '(empty)'}). "
                 "Pass --host 127.0.0.1. AMBER_HOST and UVICORN_HOST are checked too."
             )
         db.prepare_scratch()
@@ -305,19 +303,31 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=sorted(ALLOWED_HOSTS))
 app.mount("/static", StaticFiles(directory=str(ROOT / "static")), name="static")
 
 
+_LOOPBACK_BIND_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
 def _bound_listen_host() -> str:
-    """The address uvicorn will bind, from --host, UVICORN_HOST, or AMBER_HOST."""
-    chosen = os.environ.get("UVICORN_HOST", "").strip() or HOST
+    """The address uvicorn will bind, from --host, UVICORN_HOST, or AMBER_HOST.
+
+    An explicit empty ``--host`` or ``UVICORN_HOST`` is kept as empty: uvicorn
+    treats that as all interfaces, so it must not fall back to AMBER_HOST.
+    """
+    if "UVICORN_HOST" in os.environ:
+        chosen = os.environ.get("UVICORN_HOST", "")
+    else:
+        chosen = HOST
     argv = sys.argv[1:]
+    explicit = "UVICORN_HOST" in os.environ
     for index, arg in enumerate(argv):
-        if arg == "--host" and index + 1 < len(argv):
-            chosen = argv[index + 1]
+        if arg == "--host":
+            chosen = argv[index + 1] if index + 1 < len(argv) else ""
+            explicit = True
         elif arg.startswith("--host="):
             chosen = arg.split("=", 1)[1]
-    return chosen.strip() or HOST
-
-
-_LOOPBACK_BIND_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+            explicit = True
+    if explicit:
+        return chosen.strip()
+    return chosen
 
 
 def _require_unauthenticated_loopback() -> None:
