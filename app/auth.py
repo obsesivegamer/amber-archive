@@ -3,8 +3,9 @@
 The signing key is ``sha256("amber-reader-session-v1|" + password)``. A cookie
 minted by amber-reader for the same password is accepted here. The password
 comes from ``AMBER_READER_PASSWORD_FILE`` when that is set, otherwise from
-``AMBER_READER_PASSWORD``. Nothing in this module trusts the client address
-or ``X-Forwarded-*`` / ``Tailscale-User-*`` headers.
+``AMBER_READER_PASSWORD``. ``AMBER_READER_AUTH=off`` disables the gate even
+when a password is still configured. Nothing in this module trusts the client
+address or ``X-Forwarded-*`` / ``Tailscale-User-*`` headers.
 """
 
 from __future__ import annotations
@@ -75,7 +76,14 @@ def required_password() -> str:
     return password
 
 
+def auth_disabled() -> bool:
+    """True only when ``AMBER_READER_AUTH`` is exactly ``off`` (case-insensitive)."""
+    return os.environ.get("AMBER_READER_AUTH", "").strip().lower() == "off"
+
+
 def password_configured() -> bool:
+    if auth_disabled():
+        return False
     if os.environ.get("AMBER_READER_PASSWORD_FILE", "").strip():
         return True
     return bool(os.environ.get("AMBER_READER_PASSWORD", "").strip())

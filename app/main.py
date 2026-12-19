@@ -161,15 +161,18 @@ def _allowed_extension_ids() -> set[str]:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.configure_library_access()
-    if auth.password_configured():
+    if auth.auth_disabled():
+        _require_unauthenticated_loopback()
+    elif auth.password_configured():
         auth.required_password()
     if db.readonly_library():
         db.require_ingest_settings()
-        auth.required_password()
+        if not auth.auth_disabled():
+            auth.required_password()
         listen = _bound_listen_host()
-        if listen not in {"127.0.0.1", "localhost", "::1"}:
+        if listen.lower() not in _LOOPBACK_BIND_HOSTS:
             raise RuntimeError(
-                f"ingest mode listens on 127.0.0.1 (refusing {listen}). "
+                f"ingest mode listens on 127.0.0.1 (refusing {listen or '(empty)'}). "
                 "Pass --host 127.0.0.1. AMBER_HOST and UVICORN_HOST are checked too."
             )
         db.prepare_scratch()
@@ -300,22 +303,54 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=sorted(ALLOWED_HOSTS))
 app.mount("/static", StaticFiles(directory=str(ROOT / "static")), name="static")
 
 
+_LOOPBACK_BIND_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
 def _bound_listen_host() -> str:
-    """The address uvicorn will bind, from --host, UVICORN_HOST, or AMBER_HOST."""
-    chosen = os.environ.get("UVICORN_HOST", "").strip() or HOST
+    """The address uvicorn will bind, from --host, UVICORN_HOST, or AMBER_HOST.
+
+    An explicit empty ``--host`` or ``UVICORN_HOST`` is kept as empty: uvicorn
+    treats that as all interfaces, so it must not fall back to AMBER_HOST.
+    """
+    if "UVICORN_HOST" in os.environ:
+        chosen = os.environ.get("UVICORN_HOST", "")
+    else:
+        chosen = HOST
     argv = sys.argv[1:]
+    explicit = "UVICORN_HOST" in os.environ
     for index, arg in enumerate(argv):
-        if arg == "--host" and index + 1 < len(argv):
-            chosen = argv[index + 1]
+        if arg == "--host":
+            chosen = argv[index + 1] if index + 1 < len(argv) else ""
+            explicit = True
         elif arg.startswith("--host="):
             chosen = arg.split("=", 1)[1]
-    return chosen.strip() or HOST
+            explicit = True
+    if explicit:
+        return chosen.strip()
+    return chosen
 
 
-def _safe_next(raw: str | None) -> str:
-    nxt = raw or "/saved"
+def _require_unauthenticated_loopback() -> None:
+    """Refuse AMBER_READER_AUTH=off unless every configured bind host is loopback."""
+    hosts = [HOST, _bound_listen_host()]
+    if "AMBER_HOST" in os.environ:
+        hosts.append(os.environ.get("AMBER_HOST", ""))
+    for host in hosts:
+        cleaned = (host or "").strip()
+        if cleaned.lower() not in _LOOPBACK_BIND_HOSTS:
+            shown = cleaned or "(empty)"
+            raise RuntimeError(
+                "AMBER_READER_AUTH=off refuses to serve unauthenticated on "
+                f"{shown}. Bind 127.0.0.1, localhost, or ::1."
+            )
+
+
+def _safe_next(raw: str | None, default: str = "/saved") -> str:
+    nxt = raw or default
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in nxt):
+        return default
     if not nxt.startswith("/") or nxt.startswith("//") or "\\" in nxt:
-        return "/saved"
+        return default
     return nxt
 
 
@@ -325,20 +360,25 @@ async def healthz():
 
 
 @app.get("/login", response_class=HTMLResponse)
-async def login_form(request: Request, next: str = "/saved"):
-    if auth.password_configured() and auth.session_ok(request.cookies.get(auth.COOKIE_NAME)):
-        return RedirectResponse(_safe_next(next), status_code=303)
+async def login_form(request: Request, next: str | None = None):
+    if not auth.password_configured():
+        return RedirectResponse(_safe_next(next, "/"), status_code=303)
+    target = _safe_next(next)
+    if auth.session_ok(request.cookies.get(auth.COOKIE_NAME)):
+        return RedirectResponse(target, status_code=303)
     return templates.TemplateResponse(
         request,
         "login.html",
-        {"next": _safe_next(next), "error": None},
+        {"next": target, "error": None},
     )
 
 
 @app.post("/login")
-async def login_submit(request: Request, password: str = Form(""), next: str = Form("/saved")):
+async def login_submit(request: Request, password: str = Form(""), next: str = Form("")):
+    if not auth.password_configured():
+        return RedirectResponse(_safe_next(next, "/"), status_code=303)
     target = _safe_next(next)
-    if not auth.password_configured() or not auth.password_ok(password):
+    if not auth.password_ok(password):
         return templates.TemplateResponse(
             request,
             "login.html",
