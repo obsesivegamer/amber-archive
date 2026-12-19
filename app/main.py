@@ -161,11 +161,16 @@ def _allowed_extension_ids() -> set[str]:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.configure_library_access()
-    if auth.password_configured():
+    if auth.auth_disabled():
+        _require_unauthenticated_loopback()
+    elif auth.password_configured():
         auth.required_password()
     if db.readonly_library():
         db.require_ingest_settings()
-        auth.required_password()
+        if auth.auth_disabled():
+            _require_unauthenticated_loopback()
+        else:
+            auth.required_password()
         listen = _bound_listen_host()
         if listen not in {"127.0.0.1", "localhost", "::1"}:
             raise RuntimeError(
@@ -312,10 +317,29 @@ def _bound_listen_host() -> str:
     return chosen.strip() or HOST
 
 
-def _safe_next(raw: str | None) -> str:
-    nxt = raw or "/saved"
+_LOOPBACK_BIND_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _require_unauthenticated_loopback() -> None:
+    """Refuse AMBER_READER_AUTH=off unless every configured bind host is loopback."""
+    hosts = (
+        os.environ.get("AMBER_HOST", ""),
+        HOST,
+        _bound_listen_host(),
+    )
+    for host in hosts:
+        cleaned = host.strip()
+        if cleaned and cleaned.lower() not in _LOOPBACK_BIND_HOSTS:
+            raise RuntimeError(
+                "AMBER_READER_AUTH=off refuses to serve unauthenticated on "
+                f"{cleaned}. Bind 127.0.0.1, localhost, or ::1."
+            )
+
+
+def _safe_next(raw: str | None, default: str = "/saved") -> str:
+    nxt = raw or default
     if not nxt.startswith("/") or nxt.startswith("//") or "\\" in nxt:
-        return "/saved"
+        return default
     return nxt
 
 
@@ -325,20 +349,25 @@ async def healthz():
 
 
 @app.get("/login", response_class=HTMLResponse)
-async def login_form(request: Request, next: str = "/saved"):
-    if auth.password_configured() and auth.session_ok(request.cookies.get(auth.COOKIE_NAME)):
-        return RedirectResponse(_safe_next(next), status_code=303)
+async def login_form(request: Request, next: str | None = None):
+    if not auth.password_configured():
+        return RedirectResponse(_safe_next(next, "/"), status_code=303)
+    target = _safe_next(next)
+    if auth.session_ok(request.cookies.get(auth.COOKIE_NAME)):
+        return RedirectResponse(target, status_code=303)
     return templates.TemplateResponse(
         request,
         "login.html",
-        {"next": _safe_next(next), "error": None},
+        {"next": target, "error": None},
     )
 
 
 @app.post("/login")
-async def login_submit(request: Request, password: str = Form(""), next: str = Form("/saved")):
+async def login_submit(request: Request, password: str = Form(""), next: str = Form("")):
+    if not auth.password_configured():
+        return RedirectResponse(_safe_next(next, "/"), status_code=303)
     target = _safe_next(next)
-    if not auth.password_configured() or not auth.password_ok(password):
+    if not auth.password_ok(password):
         return templates.TemplateResponse(
             request,
             "login.html",
